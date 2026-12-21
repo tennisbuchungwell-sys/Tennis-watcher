@@ -337,6 +337,23 @@ def send_mail(subject: str, text: str, html: str) -> None:
         s.send_message(msg)
 
 
+# ---------------------------------------------------------------- Dashboard
+
+def to_json(cfg: dict, now: datetime, lines: list[Line], windows: list[dict], errors: list[str]) -> dict:
+    """Daten für dashboard/index.html: Treffer, Zeitfenster und Fehler dieses Laufs."""
+    return {
+        "generated": now.isoformat(timespec="seconds"),
+        "days_ahead": int(cfg.get("days_ahead", 28)),
+        "venues": [{"name": v["name"], "portal": v["portal"]} for v in cfg["venues"]],
+        "windows": windows,
+        "errors": errors,
+        "slots": [{"venue": ln.venue, "date": ln.day.isoformat(), "from": fmt_t(ln.start), "to": fmt_t(ln.end),
+                   "minutes": ln.end - ln.start, "detail": ln.detail, "tag": ln.tag, "red": ln.red,
+                   "price": ln.price, "link": ln.link}
+                  for ln in sorted(lines, key=lambda x: (x.day, x.start, x.venue))],
+    }
+
+
 # ---------------------------------------------------------------- main
 
 def main() -> int:
@@ -345,6 +362,7 @@ def main() -> int:
     ap.add_argument("--state", default=str(HERE / "state.json"))
     ap.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts senden oder speichern")
     ap.add_argument("--html", help="HTML-Vorschau der Mail in diese Datei schreiben")
+    ap.add_argument("--json", help="alle Treffer fürs Dashboard als JSON in diese Datei schreiben")
     args = ap.parse_args()
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
@@ -356,12 +374,18 @@ def main() -> int:
     lines: list[Line] = []
     errors: list[str] = []
     failed: set[str] = set()
+    windows: list[dict] = []  # alle Zeitfenster je Tag, auch ohne Treffer (fürs Dashboard)
     for v in cfg["venues"]:
         wanted = {d for r in v.get("rules", []) for d in r["days"]}
         days = [today + timedelta(days=i) for i in range((last - today).days + 1)
                 if WEEKDAYS[(today + timedelta(days=i)).weekday()] in wanted]
         if not days:
             continue
+        for d in days:
+            for r in v.get("rules", []):
+                if WEEKDAYS[d.weekday()] in r["days"]:
+                    windows.append({"venue": v["name"], "date": d.isoformat(), "from": r["from"], "to": r["to"],
+                                    "mode": r.get("mode", "show")})
         try:
             if v["portal"] == "eversports":
                 units = eversports_units(v, today, last)
@@ -394,6 +418,9 @@ def main() -> int:
     text, html = render_text(lines), render_html(lines)
     if args.html:
         Path(args.html).write_text(html, encoding="utf-8")
+    if args.json:
+        Path(args.json).write_text(json.dumps(to_json(cfg, now, lines, windows, errors), ensure_ascii=False, indent=1),
+                                   encoding="utf-8")
     if args.dry_run:
         print(f"{len(lines)} passende Zeiträume, davon {len(new)} neu; {len(gone)} gemeldete halbe Stunden weggefallen.\n")
         print(text or "Keine freien Plätze in deinen Zeitfenstern.")
