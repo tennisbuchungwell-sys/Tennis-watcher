@@ -6,17 +6,23 @@
 //   KV-Bindung  TENNIS   (ein KV-Namespace, speichert den letzten Stand)
 //   Secret      PASSWORD (dein Login-Passwort fürs Dashboard)
 //   Secret      UPDATE_KEY (derselbe Wert wie das GitHub-Secret DASHBOARD_KEY)
+//   Secret      GH_TOKEN (optional: GitHub-Token mit „Actions: Read and write“ auf tennis-watcher,
+//               damit der Knopf „Jetzt abfragen“ einen Sofort-Lauf starten kann)
 //
 // Wege:
 //   GET  /           Dashboard (nach Login)
 //   GET  /data.json  letzter Stand (nach Login)
 //   POST /login      Passwort prüfen, Cookie für 1 Jahr setzen
 //   GET  /logout     Cookie löschen
+//   POST /refresh    Sofort-Lauf bei GitHub starten (nach Login, höchstens alle 3 Minuten)
 //   POST /update     neuer Stand vom GitHub-Lauf (Authorization: Bearer UPDATE_KEY)
 
 const PAGE = __PAGE__;
 
 const COOKIE = "tennis_auth";
+const REPO = "tennisbuchungwell-sys/tennis-watcher";
+const WORKFLOW = "watch.yml";
+const REFRESH_GAP = 3 * 60 * 1000;
 
 async function sha256(s) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -103,8 +109,30 @@ export default {
     }
 
     if (!(await loggedIn(req, env))) {
-      if (url.pathname === "/data.json") return new Response("login", { status: 401, headers: { "Cache-Control": "no-store" } });
+      if (url.pathname === "/data.json" || url.pathname === "/refresh") return new Response("login", { status: 401, headers: { "Cache-Control": "no-store" } });
       return loginPage(false);
+    }
+
+    if (url.pathname === "/refresh" && req.method === "POST") {
+      const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+      if (!env.GH_TOKEN) return json({ ok: false, error: "nicht eingerichtet" }, 501);
+      const last = Number(await env.TENNIS.get("refresh_at")) || 0;
+      if (Date.now() - last < REFRESH_GAP) return json({ ok: true, running: true, since: last });
+      const r = await fetch(`https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + env.GH_TOKEN,
+          Accept: "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28",
+          "User-Agent": "tennis-dashboard",
+          "Content-Type": "application/json",
+        },
+        // dry_run: nur abfragen und ans Dashboard schicken, keine Mail
+        body: JSON.stringify({ ref: "main", inputs: { dry_run: "true" } }),
+      });
+      if (r.status !== 204) return json({ ok: false, error: `GitHub ${r.status}: ${(await r.text()).slice(0, 200)}` }, 502);
+      await env.TENNIS.put("refresh_at", String(Date.now()));
+      return json({ ok: true, running: true, since: Date.now() });
     }
 
     if (url.pathname === "/data.json") {
