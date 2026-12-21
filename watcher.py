@@ -294,7 +294,7 @@ def render_html(lines: list[Line]) -> str:
     parts = ['<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:14px;color:#222;max-width:640px">',
              '<p style="margin:0 0 12px">Freie Tennisplätze in deinen Zeitfenstern. '
              '<span style="background:#fde2e1;padding:1px 6px;border-radius:4px">Rot</span> = 2 Stunden am Stück spielbar. '
-             '<b>NEU</b> = seit der letzten Mail frei geworden.</p>']
+             '<b>NEU</b> = seit der letzten Mail frei geworden. Gebuchte Plätze tauchen nicht mehr auf.</p>']
     for day, venues in group(lines).items():
         parts.append(f'<h3 style="margin:20px 0 6px;font-size:16px;border-bottom:2px solid #222;padding-bottom:4px">'
                      f'{DAYNAMES[day.weekday()]}, {day.strftime("%d.%m.%Y")}</h3>')
@@ -355,6 +355,7 @@ def main() -> int:
 
     lines: list[Line] = []
     errors: list[str] = []
+    failed: set[str] = set()
     for v in cfg["venues"]:
         wanted = {d for r in v.get("rules", []) for d in r["days"]}
         days = [today + timedelta(days=i) for i in range((last - today).days + 1)
@@ -368,6 +369,7 @@ def main() -> int:
                 units = ebusy_units(v, days)
         except Exception as e:  # eine kaputte Quelle soll die anderen nicht stoppen
             errors.append(f"{v['name']}: {type(e).__name__}: {e}")
+            failed.add(v["name"])
             continue
         per_day: dict[date, list[Unit]] = {}
         for u in units:
@@ -377,27 +379,40 @@ def main() -> int:
 
     state_path = Path(args.state)
     seen: set[str] = set(json.loads(state_path.read_text())) if state_path.exists() else set()
+    current = {k for ln in lines for k in ln.keys}
     for ln in lines:
         ln.new = bool(ln.keys - seen)
     new = [ln for ln in lines if ln.new]
 
+    def still_ahead(k: str) -> bool:
+        venue, _, d, st = k.rsplit("|", 3)
+        day = date.fromisoformat(d)
+        return venue not in failed and (day > today or (day == today and int(st) >= now_min))
+    # war gemeldet, ist jetzt nicht mehr frei (abgelaufene Zeiten und Abruffehler zählen nicht)
+    gone = {k for k in seen - current if still_ahead(k)}
+
+    text, html = render_text(lines), render_html(lines)
     if args.html:
-        Path(args.html).write_text(render_html(lines), encoding="utf-8")
+        Path(args.html).write_text(html, encoding="utf-8")
     if args.dry_run:
-        print(f"{len(lines)} passende Zeiträume, davon {len(new)} neu.\n")
-        print(render_text(lines) or "Keine freien Plätze in deinen Zeitfenstern.")
-    elif new:
-        n = len(new)
-        subject = f"Tennis: {n} {'neuer freier Zeitraum' if n == 1 else 'neue freie Zeiträume'}"
-        if any(ln.red for ln in new):
-            subject += " (2 Std. am Stück dabei)"
-        send_mail(subject, render_text(lines), render_html(lines))
+        print(f"{len(lines)} passende Zeiträume, davon {len(new)} neu; {len(gone)} gemeldete halbe Stunden weggefallen.\n")
+        print(text or "Keine freien Plätze in deinen Zeitfenstern.")
+    elif new or gone:
+        bits = []
+        if new:
+            bits.append(f"{len(new)} {'neuer freier Zeitraum' if len(new) == 1 else 'neue freie Zeiträume'}")
+            if any(ln.red for ln in new):
+                bits[-1] += " (2 Std. am Stück dabei)"
+        if gone:
+            bits.append("Überblick aktualisiert" if new else "Überblick aktualisiert, Plätze weggefallen")
+        send_mail("Tennis: " + ", ".join(bits), text, html)
     if errors:
         print("Fehler:\n  " + "\n  ".join(errors), file=sys.stderr)
 
     if not args.dry_run:
-        # nur aktuelle Slots merken: wird ein Platz später wieder frei, kommt erneut eine Meldung
-        state_path.write_text(json.dumps(sorted({k for ln in lines for k in ln.keys})))
+        # aktuelle Slots merken; bei Abruffehlern die alten Slots der Anlage behalten
+        keep = {k for k in seen if k.split("|", 1)[0] in failed}
+        state_path.write_text(json.dumps(sorted(current | keep)))
     return 1 if errors and not lines else 0
 
 
