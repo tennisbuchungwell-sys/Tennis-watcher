@@ -1,0 +1,46 @@
+{
+  "days_ahead": 28,
+  "min_minutes": 60,
+  "windows": [
+    {"weekday": "Di", "from": "21:00", "to": "24:00"},
+    {"weekday": "Fr", "from": "12:00", "to": "17:00"},
+    {"weekday": "Sa", "from": "20:00", "to": "23:00"},
+    {"weekday": "So", "from": "20:00", "to": "23:00"}
+  ],
+  "venues": [
+    {
+      "name": "Racket-Park TSV Haar (Halle)",
+      "portal": "eversports",
+      "facility_id": "24105",
+      "facility_slug": "racket-park-tsv-haar",
+      "sport": {"id": "433", "slug": "tennis", "name": "Tennis", "uuid": "b38729e9-69de-11e8-bdc6-02bd505aa7b2"},
+      "courts": {"52451": "Hallenplatz 1", "52453": "Hallenplatz 2", "52455": "Hallenplatz 4", "52456": "Hallenplatz 5", "52452": "Hallenplatz 6"}
+    },
+    {
+      "name": "Racket-Park TSV Haar (Rebound Ace, draußen)",
+      "portal": "eversports",
+      "facility_id": "24105",
+      "facility_slug": "racket-park-tsv-haar",
+      "sport": {"id": "3247", "slug": "rebound-ace", "name": "Rebound Ace", "uuid": "bb7fb5c5-87fe-4378-a3fb-7adfe2b86162"},
+      "courts": {"109992": "Rebound Ace 11", "109993": "Rebound Ace 12"}
+    },
+    {
+      "name": "Sport Insel Taufkirchen (Halle)",
+      "portal": "eversports",
+      "facility_id": "25080",
+      "facility_slug": "sport-insel-taufkirchen",
+      "sport": {"id": "1906", "slug": "tennis-hallenplaetze", "name": "Tennis-Hallenplätze", "uuid": "1b2034fe-fd57-11e8-b560-062b9bee5ba0"},
+      "courts": {"68895": "Platz 1", "68896": "Platz 2", "68897": "Platz 3"}
+    },
+    {
+      "name": "Tennis Raschke Taufkirchen (Halle)",
+      "portal": "ebusy",
+      "host": "tennis-raschke.ebusy.de",
+      "module_id": "3080",
+      "day_begin": "07:00",
+      "day_end": "24:00",
+      "clock_minutes": 60,
+      "courts": {"5037": "Halle 1", "5038": "Halle 2", "5039": "Halle 3", "5040": "Halle 4", "5041": "Halle 5", "5042": "Halle 6", "5043": "Halle 7", "5044": "Halle 8"}
+    }
+  ]
+}
