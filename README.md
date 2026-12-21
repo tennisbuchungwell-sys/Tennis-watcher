@@ -6,7 +6,7 @@ in den Zeitfenstern aus `config.json` und meldet neue Treffer per E-Mail. Nur Py
     python3 watcher.py --dry-run      # anzeigen, nichts senden
     SMTP_HOST=… SMTP_USER=… SMTP_PASS=… MAIL_TO=… python3 watcher.py
 
-Gedacht für einen Lauf alle 15 Minuten (cron). `state.json` merkt sich, was schon gemeldet wurde.
+Läuft alle 30 Minuten per GitHub Actions. `state.json` merkt sich, was schon gemeldet wurde.
 
 Buchungsfenster: Racket-Park Haar 15 Tage, Sport Insel 28 Tage, Raschke bis mind. 4 Wochen.
 
