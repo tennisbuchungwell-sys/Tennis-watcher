@@ -11,10 +11,6 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  group: watcher
-  cancel-in-progress: false
-
 jobs:
   check:
     runs-on: ubuntu-latest
