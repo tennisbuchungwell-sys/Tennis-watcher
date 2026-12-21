@@ -39,10 +39,26 @@ jobs:
           MAIL_TO: ${{ secrets.MAIL_TO }}
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
-            python watcher.py --dry-run
+            python watcher.py --dry-run --json data.json
           else
-            python watcher.py
+            python watcher.py --json data.json
           fi
+
+      # Stand ans private Dashboard (Cloudflare Worker) schicken, falls eingerichtet
+      - name: Dashboard aktualisieren
+        if: always() && hashFiles('data.json') != ''
+        env:
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          DASHBOARD_KEY: ${{ secrets.DASHBOARD_KEY }}
+        run: |
+          if [ -z "$DASHBOARD_URL" ] || [ -z "$DASHBOARD_KEY" ]; then
+            echo "Kein Dashboard eingerichtet, übersprungen."
+            exit 0
+          fi
+          curl -fsS --retry 2 -X POST "${DASHBOARD_URL%/}/update" \
+            -H "Authorization: Bearer $DASHBOARD_KEY" \
+            -H "Content-Type: application/json" \
+            --data-binary @data.json
 
       - uses: actions/cache/save@v4
         if: always() && hashFiles('state.json') != ''
