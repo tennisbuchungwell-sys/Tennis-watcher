@@ -2,8 +2,8 @@ name: Tennisplätze prüfen
 
 on:
   schedule:
-    # alle 20 Minuten zwischen 06:00 und 24:00 Uhr deutscher Zeit (Cron läuft in UTC)
-    - cron: "*/20 5-22 * * *"
+    # alle 30 Minuten zwischen 06:00 und 24:00 Uhr deutscher Zeit (Cron läuft in UTC)
+    - cron: "*/30 5-22 * * *"
   workflow_dispatch:
     inputs:
       dry_run:

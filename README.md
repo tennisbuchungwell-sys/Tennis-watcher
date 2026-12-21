@@ -12,6 +12,6 @@ Buchungsfenster: Racket-Park Haar 15 Tage, Sport Insel 28 Tage, Raschke bis mind
 
 ## GitHub Actions
 
-`.github/workflows/watch.yml` startet den Lauf alle 20 Minuten zwischen 6 und 24 Uhr (ca. 1.700 Actions-Minuten im Monat,
+`.github/workflows/watch.yml` startet den Lauf alle 30 Minuten zwischen 6 und 24 Uhr (ca. 1.150 Actions-Minuten im Monat,
 private Repos haben 2.000 frei). Benötigte Secrets: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_TO`, optional `MAIL_FROM`.
 Manuell testen: Actions → „Tennisplätze prüfen“ → Run workflow, mit „Nur anzeigen“.
