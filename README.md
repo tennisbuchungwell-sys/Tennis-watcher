@@ -32,6 +32,14 @@ Einrichten (einmalig, im Cloudflare-Dashboard):
 6. In GitHub unter **Settings → Secrets and variables → Actions**: `DASHBOARD_URL` = Adresse des Workers (z. B. `https://tennis.<name>.workers.dev`), `DASHBOARD_KEY` = derselbe Wert wie `UPDATE_KEY`.
 
 Nach dem nächsten Lauf (oder manuell: Actions → „Tennisplätze prüfen“ → Run workflow) zeigt das Dashboard Daten.
+
+Optional, für den Knopf **Jetzt abfragen** (startet einen Sofort-Lauf ohne Mail, Ergebnis nach ca. 1–2 Minuten, kostet je ca. 1 Actions-Minute, höchstens alle 3 Minuten):
+
+7. GitHub → Profilbild → **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+   Repository access: **Only select repositories** → `tennis-watcher`. Permissions → Repository permissions → **Actions: Read and write**. Erzeugen und kopieren.
+8. Im Worker unter **Settings → Variables and Secrets** ein Secret `GH_TOKEN` mit diesem Token anlegen.
+
+Ohne `GH_TOKEN` lädt der Knopf nur den letzten Stand neu.
 Auf dem iPhone in Safari „Zum Home-Bildschirm“ wählen, dann öffnet es sich wie eine App. Der Login bleibt ein Jahr gespeichert.
 
 Änderungen an Seite oder Worker: `dashboard/index.html` bzw. `cloudflare/worker.src.js` bearbeiten und `python3 cloudflare/build.py` ausführen.
