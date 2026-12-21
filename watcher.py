@@ -161,48 +161,165 @@ def ebusy_units(v: dict, days: list[date]) -> list[Unit]:
 
 
 # ---------------------------------------------------------------- Abgleich
+#
+# Jede Anlage hat eigene Regeln (config.json -> venues[].rules):
+#   days       Wochentage, z. B. ["Do", "Fr"]
+#   from, to   Zeitfenster, z. B. "11:00" bis "14:00"
+#   mode       "show"       jede freie Stunde zeigen
+#              "two_hours"  nur zeigen, wenn 2 Stunden am Stück spielbar sind (auch über zwei Plätze)
+#              "two_courts" nur Stunden zeigen, in denen mind. 2 Plätze gleichzeitig frei sind
+#   highlight  true: Zeiträume mit 2 Stunden am Stück rot hinterlegen
 
-def in_windows(u: Unit, windows: list[dict]) -> bool:
-    wd = WEEKDAYS[u.day.weekday()]
-    return any(w["weekday"] == wd and hm(w["from"]) <= u.start and u.end <= hm(w["to"]) for w in windows)
 
-
-def blocks(units: list[Unit], min_minutes: int) -> list[list[Unit]]:
-    """Fasst aufeinanderfolgende freie Stücke je Platz zu Blöcken zusammen."""
-    units = sorted(set(units), key=lambda u: (u.venue, u.day, u.court, u.start))
-    out: list[list[Unit]] = []
-    for u in units:
-        if out and out[-1][-1].venue == u.venue and out[-1][-1].court == u.court \
-                and out[-1][-1].day == u.day and out[-1][-1].end == u.start:
-            out[-1].append(u)
-        else:
-            out.append([u])
-    return [b for b in out if b[-1].end - b[0].start >= min_minutes]
+@dataclass
+class Line:
+    venue: str
+    day: date
+    start: int
+    end: int
+    detail: str          # z. B. "Platz 1 12:00–13:00, Platz 3 13:00–14:00"
+    tag: str             # z. B. "2 Std. am Stück"
+    red: bool
+    keys: frozenset
+    link: str
+    price: str | None
+    new: bool = False
 
 
 def fmt_t(m: int) -> str:
     return f"{m // 60:02d}:{m % 60:02d}"
 
 
-def key(u: Unit) -> str:
-    return f"{u.venue}|{u.court}|{u.day.isoformat()}|{u.start}"
+def ukey(venue: str, court: str, day: date, start: int) -> str:
+    return f"{venue}|{court}|{day.isoformat()}|{start}"
 
 
-def render(bl: list[list[Unit]]) -> str:
-    lines: list[str] = []
-    last = None
-    for b in sorted(bl, key=lambda b: (b[0].day, b[0].start, b[0].venue, b[0].court)):
-        u0, u1 = b[0], b[-1]
-        head = f"{WEEKDAYS[u0.day.weekday()]} {u0.day.strftime('%d.%m.%Y')}"
-        if head != last:
-            lines.append(f"\n{head}")
-            last = head
-        price = f", {u0.price} € pro Einheit" if u0.price else ""
-        lines.append(f"  {fmt_t(u0.start)}–{fmt_t(u1.end)}  {u0.venue}, {u0.court}{price}\n      {u0.link}")
-    return "\n".join(lines).strip()
+def merge(iv: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[list[int]] = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
 
 
-def send_mail(subject: str, text: str) -> None:
+def court_intervals(units: list[Unit]) -> dict[str, list[tuple[int, int]]]:
+    per: dict[str, list[tuple[int, int]]] = {}
+    for u in units:
+        per.setdefault(u.court, []).append((u.start, u.end))
+    return {c: merge(iv) for c, iv in per.items()}
+
+
+def evaluate(units: list[Unit], venue: dict, day: date, now_min: int | None) -> list[Line]:
+    """Wendet die Regeln einer Anlage auf die freien Stücke eines Tages an."""
+    if not units:
+        return []
+    wd = WEEKDAYS[day.weekday()]
+    link, price = units[0].link, next((u.price for u in units if u.price), None)
+    lines: list[Line] = []
+    for r in venue.get("rules", []):
+        if wd not in r["days"]:
+            continue
+        wf, wt = hm(r["from"]), hm(r["to"])
+        if now_min is not None:
+            wf = max(wf, -(-now_min // 30) * 30)  # heute nur noch kommende Zeiten
+        if wt - wf < 60:
+            continue
+        mode = r.get("mode", "show")
+        # freie Zeiträume je Platz, auf das Fenster zugeschnitten, mind. 60 Minuten
+        clipped = {c: [(max(a, wf), min(b, wt)) for a, b in iv if min(b, wt) - max(a, wf) >= 60]
+                   for c, iv in court_intervals(units).items()}
+        clipped = {c: iv for c, iv in clipped.items() if iv}
+
+        if mode == "two_courts":
+            for st in range(wf, wt - 59, 60):
+                free = [c for c, iv in clipped.items() if any(a <= st and st + 60 <= b for a, b in iv)]
+                if len(free) >= 2:
+                    keys = frozenset(ukey(venue["name"], c, day, st) for c in free)
+                    lines.append(Line(venue["name"], day, st, st + 60, ", ".join(sorted(free)),
+                                      f"{len(free)} Plätze gleichzeitig", bool(r.get("highlight")), keys, link, price))
+            continue
+
+        need = 120 if mode == "two_hours" else 60
+        for a, b in merge([x for iv in clipped.values() for x in iv]):
+            if b - a < need:
+                continue
+            parts, keys = [], set()
+            for c in sorted(clipped):
+                for ca, cb in clipped[c]:
+                    if ca < b and cb > a:
+                        parts.append((ca, c, cb))
+                        keys |= {ukey(venue["name"], c, day, m) for m in range(ca, cb, 30)}
+            byspan: dict[tuple[int, int], list[str]] = {}
+            for ca, c, cb in parts:
+                byspan.setdefault((ca, cb), []).append(c)
+            detail = " · ".join(f"{fmt_t(ca)}–{fmt_t(cb)}: {', '.join(cs)}" for (ca, cb), cs in sorted(byspan.items()))
+            two = b - a >= 120
+            lines.append(Line(venue["name"], day, a, b, detail, "2 Std. am Stück" if two else "",
+                              two and bool(r.get("highlight")), frozenset(keys), link, price))
+    return lines
+
+
+# ---------------------------------------------------------------- E-Mail
+
+DAYNAMES = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+
+def group(lines: list[Line]) -> dict[date, dict[str, list[Line]]]:
+    g: dict[date, dict[str, list[Line]]] = {}
+    for ln in sorted(lines, key=lambda x: (x.day, x.venue, x.start)):
+        g.setdefault(ln.day, {}).setdefault(ln.venue, []).append(ln)
+    return g
+
+
+def render_text(lines: list[Line]) -> str:
+    out: list[str] = []
+    for day, venues in group(lines).items():
+        out.append(f"{DAYNAMES[day.weekday()]}, {day.strftime('%d.%m.%Y')}")
+        for venue, lns in venues.items():
+            out.append(f"  {venue}")
+            for ln in lns:
+                flags = " ".join(x for x in ["[NEU]" if ln.new else "", f"[{ln.tag}]" if ln.tag else ""] if x)
+                out.append(f"    {fmt_t(ln.start)}–{fmt_t(ln.end)}  {flags}".rstrip())
+                out.append(f"        {ln.detail}")
+            out.append(f"    Buchen: {lns[0].link}")
+        out.append("")
+    return "\n".join(out).strip()
+
+
+def render_html(lines: list[Line]) -> str:
+    from html import escape as e
+    td = "padding:6px 10px;border-bottom:1px solid #eee;vertical-align:top;"
+    parts = ['<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:14px;color:#222;max-width:640px">',
+             '<p style="margin:0 0 12px">Freie Tennisplätze in deinen Zeitfenstern. '
+             '<span style="background:#fde2e1;padding:1px 6px;border-radius:4px">Rot</span> = 2 Stunden am Stück spielbar. '
+             '<b>NEU</b> = seit der letzten Mail frei geworden.</p>']
+    for day, venues in group(lines).items():
+        parts.append(f'<h3 style="margin:20px 0 6px;font-size:16px;border-bottom:2px solid #222;padding-bottom:4px">'
+                     f'{DAYNAMES[day.weekday()]}, {day.strftime("%d.%m.%Y")}</h3>')
+        for venue, lns in venues.items():
+            price = f' · {e(lns[0].price)} € je Einheit' if lns[0].price else ""
+            parts.append(f'<div style="margin:10px 0 4px;font-weight:600">{e(venue)}'
+                         f'<span style="font-weight:400;color:#666">{price} · '
+                         f'<a href="{e(lns[0].link)}" style="color:#0b65c2">buchen</a></span></div>')
+            parts.append('<table style="border-collapse:collapse;width:100%">')
+            for ln in lns:
+                bg = "background:#fde2e1;" if ln.red else ""
+                badges = ""
+                if ln.new:
+                    badges += '<span style="background:#0b65c2;color:#fff;font-size:11px;padding:1px 5px;border-radius:3px;margin-left:6px">NEU</span>'
+                if ln.tag:
+                    badges += f'<span style="color:#b42318;font-size:12px;margin-left:6px">{e(ln.tag)}</span>'
+                parts.append(f'<tr style="{bg}"><td style="{td}white-space:nowrap;font-weight:600;width:110px">'
+                             f'{fmt_t(ln.start)}–{fmt_t(ln.end)}</td>'
+                             f'<td style="{td}">{"<br>".join(e(x) for x in ln.detail.split(" · "))}{badges}</td></tr>')
+            parts.append('</table>')
+    parts.append('</div>')
+    return "".join(parts)
+
+
+def send_mail(subject: str, text: str, html: str) -> None:
     env = lambda k, d="": (os.environ.get(k) or d).strip()
     host = env("SMTP_HOST")
     port = int(env("SMTP_PORT", "587"))
@@ -213,6 +330,7 @@ def send_mail(subject: str, text: str) -> None:
     msg["From"] = env("MAIL_FROM") or user
     msg["To"] = env("MAIL_TO")
     msg.set_content(text)
+    msg.add_alternative(html, subtype="html")
     with smtplib.SMTP(host, port, timeout=30) as s:
         s.starttls()
         s.login(user, pw)
@@ -226,49 +344,61 @@ def main() -> int:
     ap.add_argument("--config", default=str(HERE / "config.json"))
     ap.add_argument("--state", default=str(HERE / "state.json"))
     ap.add_argument("--dry-run", action="store_true", help="nur anzeigen, nichts senden oder speichern")
+    ap.add_argument("--html", help="HTML-Vorschau der Mail in diese Datei schreiben")
     args = ap.parse_args()
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     now = datetime.now(TZ)
     today = now.date()
     last = today + timedelta(days=int(cfg.get("days_ahead", 28)))
-    wanted = {w["weekday"] for w in cfg["windows"]}
-    days = [today + timedelta(days=i) for i in range((last - today).days + 1)
-            if WEEKDAYS[(today + timedelta(days=i)).weekday()] in wanted]
+    now_min = now.hour * 60 + now.minute
 
-    units: list[Unit] = []
+    lines: list[Line] = []
     errors: list[str] = []
     for v in cfg["venues"]:
+        wanted = {d for r in v.get("rules", []) for d in r["days"]}
+        days = [today + timedelta(days=i) for i in range((last - today).days + 1)
+                if WEEKDAYS[(today + timedelta(days=i)).weekday()] in wanted]
+        if not days:
+            continue
         try:
             if v["portal"] == "eversports":
-                units += eversports_units(v, today, last)
-            elif v["portal"] == "ebusy":
-                units += ebusy_units(v, days)
+                units = eversports_units(v, today, last)
+            else:
+                units = ebusy_units(v, days)
         except Exception as e:  # eine kaputte Quelle soll die anderen nicht stoppen
             errors.append(f"{v['name']}: {type(e).__name__}: {e}")
-
-    now_min = now.hour * 60 + now.minute
-    units = [u for u in units if today <= u.day <= last and in_windows(u, cfg["windows"])
-             and not (u.day == today and u.start < now_min)]
-    found = blocks(units, int(cfg.get("min_minutes", 60)))
+            continue
+        per_day: dict[date, list[Unit]] = {}
+        for u in units:
+            per_day.setdefault(u.day, []).append(u)
+        for d in days:
+            lines += evaluate(per_day.get(d, []), v, d, now_min if d == today else None)
 
     state_path = Path(args.state)
     seen: set[str] = set(json.loads(state_path.read_text())) if state_path.exists() else set()
-    new = [b for b in found if any(key(u) not in seen for u in b)]
+    for ln in lines:
+        ln.new = bool(ln.keys - seen)
+    new = [ln for ln in lines if ln.new]
 
+    if args.html:
+        Path(args.html).write_text(render_html(lines), encoding="utf-8")
     if args.dry_run:
-        print(f"{len(found)} passende freie Blöcke, davon {len(new)} neu seit der letzten Meldung.\n")
-        print(render(found) or "Keine freien Plätze in deinen Zeitfenstern.")
+        print(f"{len(lines)} passende Zeiträume, davon {len(new)} neu.\n")
+        print(render_text(lines) or "Keine freien Plätze in deinen Zeitfenstern.")
     elif new:
         n = len(new)
-        send_mail(f"Tennis: {n} {'neuer freier Platz' if n == 1 else 'neue freie Plätze'}", render(new))
+        subject = f"Tennis: {n} {'neuer freier Zeitraum' if n == 1 else 'neue freie Zeiträume'}"
+        if any(ln.red for ln in new):
+            subject += " (2 Std. am Stück dabei)"
+        send_mail(subject, render_text(lines), render_html(lines))
     if errors:
         print("Fehler:\n  " + "\n  ".join(errors), file=sys.stderr)
 
     if not args.dry_run:
-        current = {key(u) for b in found for u in b}
-        state_path.write_text(json.dumps(sorted(current)))  # nur aktuelle Slots merken: wird ein Platz wieder frei, kommt erneut eine Meldung
-    return 1 if errors and not found else 0
+        # nur aktuelle Slots merken: wird ein Platz später wieder frei, kommt erneut eine Meldung
+        state_path.write_text(json.dumps(sorted({k for ln in lines for k in ln.keys})))
+    return 1 if errors and not lines else 0
 
 
 if __name__ == "__main__":

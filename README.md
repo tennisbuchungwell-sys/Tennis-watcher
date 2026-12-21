@@ -1,7 +1,7 @@
 # Tennisplatz-Wächter (Prototyp)
 
 Sucht freie Tennisplätze bei Racket-Park TSV Haar und Sport Insel Taufkirchen (Eversports) sowie Tennis Raschke Taufkirchen (eBusy)
-in den Zeitfenstern aus `config.json` und meldet neue Treffer per E-Mail. Nur Python-Standardbibliothek, Python 3.10+.
+in den Zeitfenstern aus `config.json` (eigene Regeln je Anlage, siehe Kommentar in `watcher.py` beim Abgleich) und meldet neue Treffer per E-Mail. Nur Python-Standardbibliothek, Python 3.10+.
 
     python3 watcher.py --dry-run      # anzeigen, nichts senden
     SMTP_HOST=… SMTP_USER=… SMTP_PASS=… MAIL_TO=… python3 watcher.py
