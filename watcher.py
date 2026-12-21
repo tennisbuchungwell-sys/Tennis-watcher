@@ -203,13 +203,15 @@ def render(bl: list[list[Unit]]) -> str:
 
 
 def send_mail(subject: str, text: str) -> None:
-    host = os.environ["SMTP_HOST"]
-    port = int(os.environ.get("SMTP_PORT") or "587")
-    user, pw = os.environ["SMTP_USER"], os.environ["SMTP_PASS"]
+    env = lambda k, d="": (os.environ.get(k) or d).strip()
+    host = env("SMTP_HOST")
+    port = int(env("SMTP_PORT", "587"))
+    user = env("SMTP_USER")
+    pw = env("SMTP_PASS").replace(" ", "")  # Google zeigt App-Passwörter mit Leerzeichen an
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = os.environ.get("MAIL_FROM") or user
-    msg["To"] = os.environ["MAIL_TO"]
+    msg["From"] = env("MAIL_FROM") or user
+    msg["To"] = env("MAIL_TO")
     msg.set_content(text)
     with smtplib.SMTP(host, port, timeout=30) as s:
         s.starttls()
